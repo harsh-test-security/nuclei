@@ -17,6 +17,7 @@ import (
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/nuclei/v3/pkg/catalog/config"
 	"github.com/projectdiscovery/nuclei/v3/pkg/external/customtemplates"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	filepathutil "github.com/projectdiscovery/nuclei/v3/pkg/utils/filepath"
 	"github.com/projectdiscovery/utils/errkit"
 	fileutil "github.com/projectdiscovery/utils/file"
@@ -145,6 +146,14 @@ func (t *TemplateManager) installTemplatesAt(dir string) error {
 		return errkit.Wrapf(err, "failed to write templates to disk at %s", dir)
 	}
 	gologger.Info().Msgf("Successfully installed nuclei-templates at %s", dir)
+
+	// Pendo: track fresh templates installation
+	pendo.Track("templates_installed", map[string]interface{}{
+		"version_installed":    ghrd.Latest.GetTagName(),
+		"templates_directory":  dir,
+		"has_custom_templates": t.CustomTemplates != nil,
+	})
+
 	return nil
 }
 
@@ -230,6 +239,18 @@ func (t *TemplateManager) updateTemplatesAt(dir string) error {
 	} else {
 		gologger.Info().Msgf("Successfully updated nuclei-templates (%v) to %s. GoodLuck!", ghrd.Latest.GetTagName(), dir)
 	}
+
+	// Pendo: track templates update
+	pendo.Track("templates_updated", map[string]interface{}{
+		"previous_version":    currentVersion,
+		"new_version":         latestVersion,
+		"total_changes":       results.totalCount,
+		"additions_count":     len(results.additions),
+		"modifications_count": len(results.modifications),
+		"deletions_count":     len(results.deletions),
+		"templates_directory": dir,
+	})
+
 	return nil
 }
 

@@ -31,6 +31,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/installer"
 	"github.com/projectdiscovery/nuclei/v3/pkg/model/types/severity"
 	"github.com/projectdiscovery/nuclei/v3/pkg/operators/common/dsl"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/uncover"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/http"
 	"github.com/projectdiscovery/nuclei/v3/pkg/templates"
@@ -112,6 +113,14 @@ func main() {
 			}
 		}
 		options.Logger.Info().Msgf("All templates signatures were elaborated success=%d failed=%d\n", successCounter, errorCounter)
+
+		// Pendo: track template signing
+		pendo.Track("template_signed", map[string]interface{}{
+			"success_count":             successCounter,
+			"error_count":               errorCounter,
+			"total_templates_processed": successCounter + errorCounter,
+		})
+
 		return
 	}
 
@@ -578,6 +587,11 @@ Additional documentation is available at: https://docs.nuclei.sh/getting-started
 		if err != nil {
 			options.Logger.Fatal().Msg("To utilize the `-ai` flag, please configure your API key with the `-auth` flag or set the `PDCP_API_KEY` environment variable")
 		}
+
+		// Pendo: track AI template generation
+		pendo.Track("ai_template_generated", map[string]interface{}{
+			"prompt_length": len(options.AITemplatePrompt),
+		})
 	}
 
 	options.Logger.SetTimestamp(options.Timestamp, levels.LevelDebug)
@@ -829,18 +843,26 @@ Note: Make sure you have backup of your custom nuclei-templates before proceedin
 			os.Exit(0)
 		}
 	}
-	err := os.RemoveAll(config.DefaultConfig.GetConfigDir())
-	if err != nil {
-		options.Logger.Fatal().Msgf("could not delete config dir: %s", err)
+	configDirErr := os.RemoveAll(config.DefaultConfig.GetConfigDir())
+	if configDirErr != nil {
+		options.Logger.Fatal().Msgf("could not delete config dir: %s", configDirErr)
 	}
-	err = os.RemoveAll(config.DefaultConfig.GetCacheDir())
-	if err != nil {
-		options.Logger.Fatal().Msgf("could not delete cache dir: %s", err)
+	cacheDirErr := os.RemoveAll(config.DefaultConfig.GetCacheDir())
+	if cacheDirErr != nil {
+		options.Logger.Fatal().Msgf("could not delete cache dir: %s", cacheDirErr)
 	}
-	err = os.RemoveAll(config.DefaultConfig.TemplatesDirectory)
-	if err != nil {
-		options.Logger.Fatal().Msgf("could not delete templates dir: %s", err)
+	tmplDirErr := os.RemoveAll(config.DefaultConfig.TemplatesDirectory)
+	if tmplDirErr != nil {
+		options.Logger.Fatal().Msgf("could not delete templates dir: %s", tmplDirErr)
 	}
+
+	// Pendo: track configuration reset
+	pendo.Track("scan_configuration_reset", map[string]interface{}{
+		"config_dir_deleted":    configDirErr == nil,
+		"cache_dir_deleted":     cacheDirErr == nil,
+		"templates_dir_deleted": tmplDirErr == nil,
+	})
+
 	options.Logger.Info().Msgf("Successfully deleted all nuclei configurations files and nuclei-templates")
 	os.Exit(0)
 }

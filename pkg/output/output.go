@@ -27,6 +27,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/model"
 	"github.com/projectdiscovery/nuclei/v3/pkg/model/types/severity"
 	"github.com/projectdiscovery/nuclei/v3/pkg/operators"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/honeypotdetector"
 	protocolUtils "github.com/projectdiscovery/nuclei/v3/pkg/protocols/utils"
 	"github.com/projectdiscovery/nuclei/v3/pkg/types"
@@ -338,6 +339,14 @@ func (w *StandardWriter) Write(event *ResultEvent) error {
 			if justFlagged {
 				normalized := honeypotdetector.NormalizeHostKey(hostKey)
 				gologger.Warning().Msgf("Potential honeypot detected: %s (matched %d distinct templates)", normalized, w.honeypotThreshold)
+
+				// Pendo: track honeypot detection
+				pendo.Track("honeypot_detected", map[string]interface{}{
+					"host":                   normalized,
+					"matched_template_count": w.honeypotThreshold,
+					"threshold":              w.honeypotThreshold,
+					"results_suppressed":     w.suppressHoneypot,
+				})
 			}
 
 			if w.suppressHoneypot && w.honeypotDetector.IsFlagged(hostKey) {
@@ -396,6 +405,22 @@ func (w *StandardWriter) Write(event *ResultEvent) error {
 		}
 	}
 	w.resultCount.Add(1)
+
+	// Pendo: track vulnerability found
+	if event.MatcherStatus {
+		pendo.Track("vulnerability_found", map[string]interface{}{
+			"template_id":       event.TemplateID,
+			"template_type":     event.Type,
+			"severity":          event.Info.SeverityHolder.Severity.String(),
+			"matcher_name":      event.MatcherName,
+			"extractor_name":    event.ExtractorName,
+			"is_fuzzing_result": event.IsFuzzingResult,
+			"fuzzing_parameter": event.FuzzingParameter,
+			"fuzzing_method":    event.FuzzingMethod,
+			"global_matchers":   event.GlobalMatchers,
+		})
+	}
+
 	return nil
 }
 
