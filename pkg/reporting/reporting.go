@@ -11,6 +11,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/catalog/config"
 	"github.com/projectdiscovery/nuclei/v3/pkg/model/types/stringslice"
 	"github.com/projectdiscovery/nuclei/v3/pkg/output"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/reporting/dedupe"
 	"github.com/projectdiscovery/nuclei/v3/pkg/reporting/exporters/es"
 	json_exporter "github.com/projectdiscovery/nuclei/v3/pkg/reporting/exporters/jsonexporter"
@@ -182,6 +183,47 @@ func New(options *Options, db string, doNotDedupe bool) (Client, error) {
 		client.exporters = append(client.exporters, exporter)
 	}
 
+	// Pendo: track report export configuration
+	if len(client.exporters) > 0 {
+		exporterTypes := []string{}
+		if options.SarifExporter != nil {
+			exporterTypes = append(exporterTypes, "sarif")
+		}
+		if options.JSONExporter != nil {
+			exporterTypes = append(exporterTypes, "json")
+		}
+		if options.JSONLExporter != nil {
+			exporterTypes = append(exporterTypes, "jsonl")
+		}
+		if options.PDFExporter != nil {
+			exporterTypes = append(exporterTypes, "pdf")
+		}
+		if options.MarkdownExporter != nil {
+			exporterTypes = append(exporterTypes, "markdown")
+		}
+		if options.ElasticsearchExporter != nil {
+			exporterTypes = append(exporterTypes, "elasticsearch")
+		}
+		if options.SplunkExporter != nil {
+			exporterTypes = append(exporterTypes, "splunk")
+		}
+		if options.MongoDBExporter != nil {
+			exporterTypes = append(exporterTypes, "mongodb")
+		}
+		pendo.Track("report_exported", map[string]interface{}{
+			"exporter_types":    strings.Join(exporterTypes, ","),
+			"exporter_count":    len(client.exporters),
+			"has_sarif":         options.SarifExporter != nil,
+			"has_json":          options.JSONExporter != nil,
+			"has_jsonl":         options.JSONLExporter != nil,
+			"has_pdf":           options.PDFExporter != nil,
+			"has_markdown":      options.MarkdownExporter != nil,
+			"has_elasticsearch": options.ElasticsearchExporter != nil,
+			"has_splunk":        options.SplunkExporter != nil,
+			"has_mongodb":       options.MongoDBExporter != nil,
+		})
+	}
+
 	if doNotDedupe {
 		return client, nil
 	}
@@ -327,6 +369,15 @@ func (c *ReportingClient) CreateIssue(event *output.ResultEvent) error {
 			if statsOk {
 				_ = stats.Created.Add(1)
 			}
+
+			// Pendo: track issue tracker ticket creation
+			pendo.Track("issue_tracker_ticket_created", map[string]interface{}{
+				"tracker_name": trackerName,
+				"issue_id":     reportData.IssueID,
+				"issue_url":    reportData.IssueURL,
+				"template_id":  event.TemplateID,
+				"severity":     event.Info.SeverityHolder.Severity.String(),
+			})
 
 			event.IssueTrackers[tracker.Name()] = output.IssueTrackerMetadata{
 				IssueID:  reportData.IssueID,

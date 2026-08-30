@@ -17,6 +17,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/catalog/config"
 	"github.com/projectdiscovery/nuclei/v3/pkg/fuzz/stats"
 	"github.com/projectdiscovery/nuclei/v3/pkg/output"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols"
 	"github.com/projectdiscovery/utils/env"
 )
@@ -104,6 +105,16 @@ func New(options *Options) (*DASTServer, error) {
 	}
 	gologger.Info().Msgf("DAST Server API: %s", server.buildURL("/fuzz"))
 	gologger.Info().Msgf("DAST Server Stats URL: %s", server.buildURL("/stats"))
+
+	// Pendo: track DAST server started
+	pendo.Track("dast_server_started", map[string]interface{}{
+		"server_address":         options.Address,
+		"auth_enabled":           options.Token != "",
+		"templates_loaded_count": len(options.Templates),
+		"max_workers":            maxWorkers,
+		"in_scope_rules_count":   len(options.InScope),
+		"out_scope_rules_count":  len(options.OutScope),
+	})
 
 	return server, nil
 }

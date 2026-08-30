@@ -2,7 +2,9 @@ package customtemplates
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/types"
 	"github.com/projectdiscovery/utils/errkit"
 )
@@ -21,6 +23,13 @@ type CustomTemplatesManager struct {
 func (c *CustomTemplatesManager) Download(ctx context.Context) {
 	for _, provider := range c.providers {
 		provider.Download(ctx)
+
+		// Pendo: track custom template download
+		pendo.Track("custom_templates_downloaded", map[string]interface{}{
+			"source_type":       fmt.Sprintf("%T", provider),
+			"source_identifier": fmt.Sprintf("%v", provider),
+			"operation":         "download",
+		})
 	}
 }
 

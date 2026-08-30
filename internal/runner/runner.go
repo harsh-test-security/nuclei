@@ -20,6 +20,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/installer"
 	"github.com/projectdiscovery/nuclei/v3/pkg/loader/parser"
 	outputstats "github.com/projectdiscovery/nuclei/v3/pkg/output/stats"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/scan/events"
 	"github.com/projectdiscovery/nuclei/v3/pkg/utils/json"
 	uncoverlib "github.com/projectdiscovery/uncover"
@@ -336,6 +337,11 @@ func New(options *types.Options) (*Runner, error) {
 			return nil, err
 		}
 		resumeCfg.Compile()
+
+		// Pendo: track scan resume
+		pendo.Track("scan_resumed", map[string]interface{}{
+			"resume_file_path": runner.options.Resume,
+		})
 	}
 	runner.resumeCfg = resumeCfg
 
@@ -714,7 +720,20 @@ func (r *Runner) RunEnumeration() error {
 		if err := store.ValidateTemplates(); err != nil {
 			return err
 		}
-		if stats.GetValue(templates.TemplateSyntaxErrorStats) == 0 && stats.GetValue(templates.TemplateSyntaxWarningStats) == 0 && stats.GetValue(templates.TemplateRuntimeWarningStats) == 0 {
+		syntaxErrors := stats.GetValue(templates.TemplateSyntaxErrorStats)
+		syntaxWarnings := stats.GetValue(templates.TemplateSyntaxWarningStats)
+		runtimeWarnings := stats.GetValue(templates.TemplateRuntimeWarningStats)
+		allValid := syntaxErrors == 0 && syntaxWarnings == 0 && runtimeWarnings == 0
+
+		// Pendo: track template validation
+		pendo.Track("template_validation_completed", map[string]interface{}{
+			"all_valid":              allValid,
+			"syntax_errors_count":    syntaxErrors,
+			"syntax_warnings_count":  syntaxWarnings,
+			"runtime_warnings_count": runtimeWarnings,
+		})
+
+		if allValid {
 			r.Logger.Info().Msgf("All templates validated successfully")
 		} else {
 			return errors.New("encountered errors while performing template validation")
@@ -850,6 +869,24 @@ func (r *Runner) RunEnumeration() error {
 		r.Logger.Info().Msgf("Scan completed in %s. %d matches found.", shortDur(timeTaken), matchCount)
 	}
 
+	// Pendo: track scan completion
+	{
+		matchCount := r.output.ResultCount()
+		pendo.Track("scan_completed", map[string]interface{}{
+			"scan_duration_seconds": timeTaken.Seconds(),
+			"total_results_count":   matchCount,
+			"has_results":           matchCount > 0,
+			"target_count":          int(r.inputProvider.Count()),
+			"templates_count":       len(store.Templates()),
+			"workflows_count":       len(store.Workflows()),
+			"scan_strategy":         r.options.ScanStrategy,
+			"is_dast_mode":          r.options.DAST,
+			"is_automatic_scan":     r.options.AutomaticScan,
+			"clustering_enabled":    !r.options.DisableClustering,
+			"cloud_upload_enabled":  r.options.EnableCloudUpload,
+		})
+	}
+
 	// check if a passive scan was requested but no target was provided
 	if r.options.OfflineHTTP && len(r.options.Targets) == 0 && r.options.TargetsFilePath == "" {
 		return errors.Wrap(err, "missing required input (http response) to run passive templates")
@@ -890,6 +927,11 @@ func (r *Runner) isInputNonHTTP() bool {
 
 func (r *Runner) executeSmartWorkflowInput(executorOpts *protocols.ExecutorOptions, store *loader.Store, engine *core.Engine) (*atomic.Bool, error) {
 	r.progress.Init(r.inputProvider.Count(), 0, 0)
+
+	// Pendo: track automatic scan execution
+	pendo.Track("automatic_scan_executed", map[string]interface{}{
+		"target_count": int(r.inputProvider.Count()),
+	})
 
 	service, err := automaticscan.New(automaticscan.Options{
 		ExecuterOpts: executorOpts,
@@ -1010,6 +1052,30 @@ func (r *Runner) displayExecutionInfo(store *loader.Store) {
 
 	if r.inputProvider.Count() > 0 {
 		r.Logger.Info().Msgf("Targets loaded for current scan: %d", r.inputProvider.Count())
+	}
+
+	// Pendo: track templates loaded for scan
+	if tmplCount > 0 || workflowCount > 0 {
+		var unsignedCount, signedCount uint64
+		for k, v := range templates.SignatureStats {
+			val := v.Load()
+			if k == templates.Unsigned {
+				unsignedCount = val
+			} else {
+				signedCount += val
+			}
+		}
+		pendo.Track("templates_loaded", map[string]interface{}{
+			"templates_count":          tmplCount,
+			"workflows_count":          workflowCount,
+			"new_additions_count":      len(config.DefaultConfig.GetNewAdditions()),
+			"unsigned_templates_count": unsignedCount,
+			"signed_templates_count":   signedCount,
+			"template_version":         cfg.TemplateVersion,
+			"nuclei_version":           config.Version,
+			"is_dast_mode":             r.options.DAST,
+			"is_validate_only":         r.options.Validate,
+		})
 	}
 }
 

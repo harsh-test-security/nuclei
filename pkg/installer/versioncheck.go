@@ -8,6 +8,7 @@ import (
 
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/nuclei/v3/pkg/catalog/config"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/utils/json"
 	"github.com/projectdiscovery/retryablehttp-go"
 	updateutils "github.com/projectdiscovery/utils/update"
@@ -117,5 +118,22 @@ func doVersionCheck(isSDK bool) error {
 			}
 		}
 	}
+
+	// Pendo: track version check results
+	currentNuclei := config.Version
+	currentTemplates := config.DefaultConfig.TemplateVersion
+	nucleiOutdated := nucleiversion != "" && config.IsOutdatedVersion(currentNuclei, nucleiversion)
+	templatesOutdated := templateversion != "" && config.IsOutdatedVersion(currentTemplates, templateversion)
+	if nucleiOutdated || templatesOutdated {
+		pendo.Track("nuclei_update_available", map[string]interface{}{
+			"current_nuclei_version":    currentNuclei,
+			"latest_nuclei_version":     nucleiversion,
+			"current_templates_version": currentTemplates,
+			"latest_templates_version":  templateversion,
+			"nuclei_outdated":           nucleiOutdated,
+			"templates_outdated":        templatesOutdated,
+		})
+	}
+
 	return config.DefaultConfig.WriteVersionCheckData(pdtmResp.IgnoreHash, nucleiversion, templateversion)
 }

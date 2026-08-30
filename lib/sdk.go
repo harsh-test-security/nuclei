@@ -18,6 +18,7 @@ import (
 	providerTypes "github.com/projectdiscovery/nuclei/v3/pkg/input/types"
 	"github.com/projectdiscovery/nuclei/v3/pkg/loader/workflow"
 	"github.com/projectdiscovery/nuclei/v3/pkg/output"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 	"github.com/projectdiscovery/nuclei/v3/pkg/progress"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/generators"
@@ -318,6 +319,15 @@ func (e *NucleiEngine) ExecuteCallbackWithCtx(ctx context.Context, callback ...f
 	if len(templatesAndWorkflows) == 0 {
 		return ErrNoTemplatesAvailable
 	}
+
+	// Pendo: track SDK scan execution
+	pendo.Track("sdk_scan_executed", map[string]interface{}{
+		"templates_count":      len(e.store.Templates()),
+		"workflows_count":      len(e.store.Workflows()),
+		"targets_count":        int(e.inputProvider.Count()),
+		"engine_mode":          e.mode,
+		"has_result_callbacks": len(e.resultCallbacks) > 0,
+	})
 
 	var wg sync.WaitGroup
 	wg.Add(1)

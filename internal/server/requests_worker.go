@@ -6,6 +6,7 @@ import (
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/nuclei/v3/internal/server/scope"
 	"github.com/projectdiscovery/nuclei/v3/pkg/input/types"
+	"github.com/projectdiscovery/nuclei/v3/pkg/pendo"
 )
 
 func (s *DASTServer) consumeTaskRequest(req PostRequestsHandlerRequest) {
@@ -39,7 +40,8 @@ func (s *DASTServer) consumeTaskRequest(req PostRequestsHandlerRequest) {
 		return
 	}
 
-	if s.deduplicator.isDuplicate(parsedReq) {
+	isDuplicate := s.deduplicator.isDuplicate(parsedReq)
+	if isDuplicate {
 		gologger.Warning().Msgf("Duplicate request detected: %s %s\n", parsedReq.Request.Method, parsedReq.URL.String())
 		return
 	}
@@ -51,6 +53,16 @@ func (s *DASTServer) consumeTaskRequest(req PostRequestsHandlerRequest) {
 
 	// Fuzz the request finally
 	err = s.nucleiExecutor.ExecuteScan(req)
+	fuzzSuccess := err == nil
+
+	// Pendo: track DAST request fuzzed
+	pendo.Track("dast_request_fuzzed", map[string]interface{}{
+		"request_method": parsedReq.Request.Method,
+		"request_url":    req.URL,
+		"was_in_scope":   true,
+		"fuzz_success":   fuzzSuccess,
+	})
+
 	if err != nil {
 		gologger.Warning().Msgf("Could not run nuclei: %s\n", err)
 		return
