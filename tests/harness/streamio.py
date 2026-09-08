@@ -10,10 +10,12 @@ send(sock, data)              -> int           (bytes sent)
 recv(sock, size)              -> bytes
 recv_until(sock, sentinel)    -> bytes
 exchange(host, port, payload) -> bytes         (connect, send, recv, close)
+attach(sock)                  -> None          (dup2 sock fd onto stdin/stdout/stderr)
 """
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 
@@ -104,6 +106,58 @@ def exchange(
         if payload:
             send(sock, payload)
         return sock.recv(recv_size)
+
+
+# ---------------------------------------------------------------------------
+# stdio multiplexing
+# ---------------------------------------------------------------------------
+
+
+def attach(sock: socket.socket) -> None:
+    """Redirect stdin, stdout, and stderr to *sock* via os.dup2.
+
+    Rationale — stdio multiplexing
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    Many nuclei code-protocol payloads and test harness scripts interact
+    with a spawned subprocess (or with nuclei's own stdin/stdout pipe) by
+    reading from fd 0 and writing to fd 1/2.  Wiring a TCP socket onto
+    those three descriptors with os.dup2 lets any such payload treat the
+    remote end as a normal terminal:
+
+    - **Single fd, three roles.**  The socket fd is duplicated onto
+      STDIN_FILENO (0), STDOUT_FILENO (1), and STDERR_FILENO (2).
+      All three share the same underlying file description, so reads
+      and writes interleave cleanly without extra synchronisation.
+
+    - **Transparent to subprocesses.**  A child spawned with os.execv /
+      subprocess after attach() inherits the remapped descriptors
+      unchanged.  The child never needs to know it is talking to a
+      socket — it just uses the standard C library's stdin/stdout/stderr,
+      which is the same pattern used by interactive shells in remote
+      execution tests.
+
+    - **No threading required.**  Because the kernel multiplexes the
+      single fd, a simple read/write loop in the child suffices.  An
+      explicit select/poll loop or a reader thread is only needed when
+      the two directions must be decoupled (e.g. half-close semantics),
+      which TCP interactive tests rarely need.
+
+    - **Harness use-case.**  In the nuclei test harness this is used to
+      attach a connected socket to a short-lived helper process so that
+      the harness can drive the process's stdin and capture its combined
+      stdout+stderr over the same TCP stream, without any additional IPC.
+
+    After the call the original socket fd (sock.fileno()) remains open;
+    call sock.close() if you no longer need it as a named handle
+    (the dup'd fds 0/1/2 are independent and stay valid).
+
+    Raises:
+        OSError: if dup2 fails (e.g. the socket is already closed).
+    """
+    fd = sock.fileno()
+    os.dup2(fd, 0)  # stdin
+    os.dup2(fd, 1)  # stdout
+    os.dup2(fd, 2)  # stderr
 
 
 # ---------------------------------------------------------------------------
